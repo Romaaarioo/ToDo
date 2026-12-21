@@ -17,6 +17,7 @@ const Store = (() => {
     confetti: true,
     quote: true,
     sidebarCollapsed: false,
+    viewMode: 'list',         // list | board (колонки по приоритетам)
     userName: '',
     pomodoroFocus: 25,
     pomodoroBreak: 5
@@ -39,12 +40,20 @@ const Store = (() => {
     return { id: 'prj-inbox', name: 'Входящие', emoji: '📥', color: '#8d949f', favorite: true, order: 0, system: true };
   }
 
+  function defaultExtraProjects() {
+    const now = new Date().toISOString();
+    return [
+      { id: 'prj-games', name: 'Игры', emoji: '🎮', color: '#5e5ce6', favorite: false, order: 10, createdAt: now },
+      { id: 'prj-apps', name: 'Приложения', emoji: '📱', color: '#0a84ff', favorite: false, order: 20, createdAt: now }
+    ];
+  }
+
   function fresh() {
     return {
       version: 1,
       createdAt: new Date().toISOString(),
       settings: { ...DEFAULT_SETTINGS },
-      projects: [defaultProject()],
+      projects: [defaultProject(), ...defaultExtraProjects()],
       tasks: [],
       goals: [],
       spheres: defaultSpheres(),
@@ -156,6 +165,16 @@ const Store = (() => {
     data.settings = { ...DEFAULT_SETTINGS, ...(loaded.settings || {}) };
     if (!data.projects.length) data.projects = [defaultProject()];
     if (!data.projects.some(p => p.system)) data.projects.unshift(defaultProject());
+    // добавляем разделы «Игры» и «Приложения» в существующие данные (удалённые не возвращаем)
+    let maxOrder = Math.max(0, ...data.projects.map(p => p.order || 0));
+    defaultExtraProjects().forEach(extra => {
+      const exists = data.projects.some(p =>
+        p.id === extra.id || ((p.name || '').trim().toLowerCase() === extra.name.toLowerCase()));
+      if (!exists) {
+        maxOrder += 10;
+        data.projects.push({ ...extra, order: maxOrder, createdAt: new Date().toISOString() });
+      }
+    });
     if (!data.spheres.length) data.spheres = defaultSpheres();
     if (!data.tasks) data.tasks = [];
     if (!data.goals) data.goals = [];

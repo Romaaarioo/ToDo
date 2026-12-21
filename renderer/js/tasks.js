@@ -42,6 +42,7 @@ const Tasks = (() => {
 
   function defaultSort() { return 'manual'; }
   function getSort() { return Store.data.viewSort || defaultSort(); }
+  function isBoardMode() { return Store.settings.viewMode === 'board'; }
 
   // ---------------- быстрий ввод ----------------
   function quickAddHTML(placeholder) {
@@ -76,6 +77,7 @@ const Tasks = (() => {
 
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter' && input.value.trim()) {
+        e.preventDefault();
         const p = parsedNow();
         const task = createTask({
           title: p.title,
@@ -91,6 +93,11 @@ const Tasks = (() => {
         UI.toast('Задача добавлена');
         if (afterAdd) afterAdd(task);
         App.refreshSoft();
+        // На ПК оставляем поле активным, чтобы сразу вводить следующую задачу
+        if (window.api && !window.api.isWeb) {
+          const nextInput = document.querySelector('.qa-input');
+          if (nextInput) nextInput.focus({ preventScroll: true });
+        }
       }
       if (e.key === 'Escape') { input.value = ''; preview.innerHTML = ''; }
     });
@@ -245,7 +252,7 @@ const Tasks = (() => {
       '</div>';
   }
 
-  function bindTaskListEvents(container) {
+  function bindTaskItemActions(container) {
     container.querySelectorAll('.task-item').forEach(item => {
       const id = item.dataset.id;
       item.querySelector('.task-check').addEventListener('click', e => { e.stopPropagation(); toggleDone(id); });
@@ -260,6 +267,13 @@ const Tasks = (() => {
         e.preventDefault();
         taskContextMenu(e, id);
       });
+    });
+  }
+
+  function bindTaskListEvents(container) {
+    bindTaskItemActions(container);
+    container.querySelectorAll('.task-item').forEach(item => {
+      const id = item.dataset.id;
       // drag & drop
       item.addEventListener('dragstart', e => {
         e.dataTransfer.setData('text/plain', id);
@@ -295,6 +309,95 @@ const Tasks = (() => {
       App.refreshSoft();
     });
     container.addEventListener('dragover', e => e.preventDefault());
+  }
+
+  // ---------------- колонки по приоритетам ----------------
+  function boardViewHTML(tasks, opts) {
+    const byPri = { 1: [], 2: [], 3: [], 4: [] };
+    tasks.forEach(t => {
+      const p = PRIORITIES[t.priority] ? t.priority : 4;
+      byPri[p].push(t);
+    });
+    let html = '<div class="task-board">';
+    [1, 2, 3, 4].forEach(p => {
+      const arr = byPri[p];
+      sortTasks(arr, getSort());
+      const pr = PRIORITIES[p];
+      html += '<div class="board-col" data-priority="' + p + '">' +
+        '<div class="board-col-head">' +
+        '<span class="board-col-dot" style="background:' + pr.color + '"></span>' +
+        '<span class="board-col-title">' + U.escapeHtml(pr.name) + '</span>' +
+        '<span class="board-col-count">' + arr.length + '</span>' +
+        '</div>' +
+        '<div class="board-col-list">' + arr.map(t => taskRow(t, opts)).join('') + '</div>' +
+        '<button class="board-add" data-priority="' + p + '"><span>＋</span> Добавить задачу</button>' +
+        '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  function bindBoardEvents(board, addDefaults, rerender) {
+    if (!board) return;
+    bindTaskItemActions(board);
+
+    board.querySelectorAll('.task-item').forEach(item => {
+      item.addEventListener('dragstart', e => {
+        e.dataTransfer.setData('text/plain', item.dataset.id);
+        e.dataTransfer.effectAllowed = 'move';
+        item.classList.add('dragging');
+      });
+      item.addEventListener('dragend', () => item.classList.remove('dragging'));
+    });
+
+    board.querySelectorAll('.board-col').forEach(col => {
+      const list = col.querySelector('.board-col-list');
+      col.addEventListener('dragover', e => {
+        e.preventDefault();
+        const dragging = board.querySelector('.task-item.dragging');
+        if (!dragging) return;
+        col.classList.add('drag-over');
+        const after = [...list.querySelectorAll('.task-item:not(.dragging)')].find(el => {
+          const rect = el.getBoundingClientRect();
+          return e.clientY < rect.top + rect.height / 2;
+        });
+        if (after) list.insertBefore(dragging, after);
+        else list.appendChild(dragging);
+      });
+      col.addEventListener('dragleave', e => {
+        if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over');
+      });
+      col.addEventListener('drop', e => {
+        e.preventDefault();
+        col.classList.remove('drag-over');
+        const dragging = board.querySelector('.task-item.dragging');
+        if (!dragging) return;
+        dragging.classList.remove('dragging');
+        const task = Store.taskById(dragging.dataset.id);
+        if (!task) return;
+        const newPri = Number(col.dataset.priority);
+        const oldPri = task.priority || 4;
+        Store.snapshot('изменение приоритета');
+        task.priority = newPri;
+        task.updatedAt = new Date().toISOString();
+        if (getSort() === 'manual') {
+          [...board.querySelectorAll('.board-col-list .task-item')].forEach((el, i) => {
+            const t = Store.taskById(el.dataset.id);
+            if (t) t.order = i * 10;
+          });
+        }
+        Store.save();
+        if (newPri !== oldPri) UI.toast('Приоритет: ' + PRIORITIES[newPri].name);
+        if (rerender) rerender(); else App.refreshSoft();
+      });
+    });
+
+    board.querySelectorAll('.board-add').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const priority = Number(btn.dataset.priority);
+        openModal(null, Object.assign({}, addDefaults || {}, { priority }));
+      });
+    });
   }
 
   function moveTaskTo(taskId, ymd) {
@@ -380,6 +483,24 @@ const Tasks = (() => {
     });
   }
 
+  // ---------------- вид: список / колонки ----------------
+  function viewModeButtonHTML() {
+    const board = isBoardMode();
+    return '<button id="view-mode-btn" class="btn btn-ghost btn-sm" title="' +
+      (board ? 'Показать списком' : 'Показать в колонках по приоритету') + '">' +
+      (board ? '☰ Список' : '▦ Колонки') + '</button>';
+  }
+
+  function bindViewToggle(container, rerender) {
+    const btn = container.querySelector('#view-mode-btn');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      Store.settings.viewMode = isBoardMode() ? 'list' : 'board';
+      Store.save();
+      rerender();
+    });
+  }
+
   // ---------------- сортировка ----------------
   function sortButtonHTML() {
     const cur = getSort();
@@ -428,8 +549,10 @@ const Tasks = (() => {
       (hint ? '<div class="empty-hint">' + U.escapeHtml(hint) + '</div>' : '') + '</div>';
   }
 
-  function listToolbarHTML() {
-    return '<div class="list-toolbar">' + filtersButtonHTML() + sortButtonHTML() + '</div>';
+  function listToolbarHTML(showViewToggle) {
+    return '<div class="list-toolbar">' +
+      (showViewToggle === false ? '' : viewModeButtonHTML()) +
+      filtersButtonHTML() + sortButtonHTML() + '</div>';
   }
 
   // --- Сегодня ---
@@ -443,41 +566,57 @@ const Tasks = (() => {
     const doneCnt = todayTasks.filter(t => t.done).length;
     const pct = total ? doneCnt / total : 0;
 
+    const board = isBoardMode();
     let html = quickAddHTML();
     html += '<div class="today-header">' + U.ring(pct, 52, 5) +
       '<div><div class="today-header-title">' + doneCnt + ' из ' + total + ' выполнено</div>' +
       '<div class="today-header-sub muted">' + U.weekdayFull(today) + ', ' + U.fullDate(today) + '</div></div></div>';
     html += listToolbarHTML();
-    html += '<div id="task-lists">';
-    if (overdue.length) html += renderListSection('⚠️ Просрочено', overdue);
-    html += renderListSection('Сегодня', todayTasks);
-    if (doneToday.length) {
-      sortTasks(doneToday, 'priority');
-      html += '<div class="list-section"><div class="list-section-title">✅ Выполнено сегодня <span class="count">' + doneToday.length + '</span></div><div class="task-list done-list">' +
-        doneToday.map(t => taskRow(t, { showProject: true })).join('') + '</div></div>';
+    if (board) {
+      const seen = new Map();
+      [...overdue, ...todayTasks, ...doneToday].forEach(t => seen.set(t.id, t));
+      html += boardViewHTML([...seen.values()], { showProject: true });
+    } else {
+      html += '<div id="task-lists">';
+      if (overdue.length) html += renderListSection('⚠️ Просрочено', overdue);
+      html += renderListSection('Сегодня', todayTasks);
+      if (doneToday.length) {
+        sortTasks(doneToday, 'priority');
+        html += '<div class="list-section"><div class="list-section-title">✅ Выполнено сегодня <span class="count">' + doneToday.length + '</span></div><div class="task-list done-list">' +
+          doneToday.map(t => taskRow(t, { showProject: true })).join('') + '</div></div>';
+      }
+      html += '</div>';
+      if (!total && !doneToday.length) html += emptyState('🌤', 'На сегодня задач нет', 'Наслаждайся свободой или запланируй что-то выше ↑');
     }
-    html += '</div>';
-    if (!total && !doneToday.length) html += emptyState('🌤', 'На сегодня задач нет', 'Наслаждайся свободой или запланируй что-то выше ↑');
     el.innerHTML = html;
     bindQuickAdd(el, { due: today }, null);
     bindFiltersButton(el, () => renderToday(el));
     bindSortButton(el, () => renderToday(el));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderToday(el));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { due: today }, () => renderToday(el));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Завтра ---
   function renderTomorrow(el) {
     const tm = U.addDays(U.today(), 1);
     const tasks = active().filter(t => t.due === tm && matchesSearch(t, searchQuery) && matchesFilters(t));
+    const board = isBoardMode();
     let html = quickAddHTML();
     html += listToolbarHTML();
-    html += '<div id="task-lists">' + renderListSection('Завтра, ' + U.fullDate(tm), tasks) + '</div>';
-    if (!tasks.length) html += emptyState('🌅', 'На завтра ничего нет', 'Запланируй день заранее — будущий ты скажет спасибо');
+    if (board) {
+      html += boardViewHTML(tasks);
+    } else {
+      html += '<div id="task-lists">' + renderListSection('Завтра, ' + U.fullDate(tm), tasks) + '</div>';
+      if (!tasks.length) html += emptyState('🌅', 'На завтра ничего нет', 'Запланируй день заранее — будущий ты скажет спасибо');
+    }
     el.innerHTML = html;
     bindQuickAdd(el, { due: tm }, null);
     bindFiltersButton(el, () => renderTomorrow(el));
     bindSortButton(el, () => renderTomorrow(el));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderTomorrow(el));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { due: tm }, () => renderTomorrow(el));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Неделя ---
@@ -499,21 +638,33 @@ const Tasks = (() => {
     });
     strip += '</div>';
 
-    let html = quickAddHTML() + strip + listToolbarHTML() + '<div id="task-lists">';
-    if (overdue.length) html += renderListSection('⚠️ Просрочено', overdue);
-    days.forEach(d => {
-      const tasks = active().filter(t => t.due === d && matchesSearch(t, searchQuery) && matchesFilters(t));
-      const label = (d === U.today() ? 'Сегодня' : d === U.addDays(U.today(), 1) ? 'Завтра' : U.weekdayFull(d) + ', ' + U.fullDate(d));
-      if (tasks.length) html += renderListSection(label, tasks);
-    });
-    html += '</div>';
-    const total = active().filter(t => t.due && t.due >= ws && t.due <= U.addDays(ws, 6) && matchesSearch(t, searchQuery)).length;
-    if (!total) html += emptyState('📅', 'На эту неделю задач нет', 'Кликни на день выше и запланируй его');
+    const board = isBoardMode();
+    let html = quickAddHTML() + strip + listToolbarHTML();
+    if (board) {
+      const we = U.addDays(ws, 6);
+      const boardTasks = active().filter(t => t.due &&
+        ((!t.done && t.due < ws) || (t.due >= ws && t.due <= we)) &&
+        matchesSearch(t, searchQuery) && matchesFilters(t));
+      html += boardViewHTML(boardTasks);
+    } else {
+      html += '<div id="task-lists">';
+      if (overdue.length) html += renderListSection('⚠️ Просрочено', overdue);
+      days.forEach(d => {
+        const tasks = active().filter(t => t.due === d && matchesSearch(t, searchQuery) && matchesFilters(t));
+        const label = (d === U.today() ? 'Сегодня' : d === U.addDays(U.today(), 1) ? 'Завтра' : U.weekdayFull(d) + ', ' + U.fullDate(d));
+        if (tasks.length) html += renderListSection(label, tasks);
+      });
+      html += '</div>';
+      const total = active().filter(t => t.due && t.due >= ws && t.due <= U.addDays(ws, 6) && matchesSearch(t, searchQuery)).length;
+      if (!total) html += emptyState('📅', 'На эту неделю задач нет', 'Кликни на день выше и запланируй его');
+    }
     el.innerHTML = html;
     bindQuickAdd(el, { due: U.today() }, null);
     bindFiltersButton(el, () => renderWeek(el));
     bindSortButton(el, () => renderWeek(el));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderWeek(el));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { due: U.today() }, () => renderWeek(el));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
     el.querySelectorAll('.week-day').forEach(d => d.addEventListener('click', () => {
       App.go('day', d.dataset.day);
     }));
@@ -522,14 +673,21 @@ const Tasks = (() => {
   // --- День (произвольный) ---
   function renderDay(el, ymd) {
     const tasks = active().filter(t => t.due === ymd && matchesSearch(t, searchQuery) && matchesFilters(t));
+    const board = isBoardMode();
     let html = quickAddHTML() + listToolbarHTML();
-    html += '<div id="task-lists">' + renderListSection(U.weekdayFull(ymd) + ', ' + U.fullDate(ymd), tasks) + '</div>';
-    if (!tasks.length) html += emptyState('🗓', 'Задач на этот день нет');
+    if (board) {
+      html += boardViewHTML(tasks);
+    } else {
+      html += '<div id="task-lists">' + renderListSection(U.weekdayFull(ymd) + ', ' + U.fullDate(ymd), tasks) + '</div>';
+      if (!tasks.length) html += emptyState('🗓', 'Задач на этот день нет');
+    }
     el.innerHTML = html;
     bindQuickAdd(el, { due: ymd }, null);
     bindFiltersButton(el, () => renderDay(el, ymd));
     bindSortButton(el, () => renderDay(el, ymd));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderDay(el, ymd));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { due: ymd }, () => renderDay(el, ymd));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Месяц (календарь) ---
@@ -615,28 +773,42 @@ const Tasks = (() => {
   function renderAll(el) {
     const tasks = active().filter(t => !t.done && matchesSearch(t, searchQuery) && matchesFilters(t));
     const done = active().filter(t => t.done && matchesSearch(t, searchQuery)).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 50);
+    const board = isBoardMode();
     let html = quickAddHTML() + listToolbarHTML();
-    html += '<div id="task-lists">' + renderListSection('Все активные задачи', tasks) + '</div>';
-    if (done.length) html += '<div class="list-section"><div class="list-section-title">Недавно выполненные</div><div class="task-list done-list">' + done.map(t => taskRow(t)).join('') + '</div></div>';
-    if (!tasks.length) html += emptyState('🎉', 'Активных задач нет', 'Самое время отдохнуть или наметить новое');
+    if (board) {
+      html += boardViewHTML(tasks);
+    } else {
+      html += '<div id="task-lists">' + renderListSection('Все активные задачи', tasks) + '</div>';
+      if (done.length) html += '<div class="list-section"><div class="list-section-title">Недавно выполненные</div><div class="task-list done-list">' + done.map(t => taskRow(t)).join('') + '</div></div>';
+      if (!tasks.length) html += emptyState('🎉', 'Активных задач нет', 'Самое время отдохнуть или наметить новое');
+    }
     el.innerHTML = html;
     bindQuickAdd(el, null, null);
     bindFiltersButton(el, () => renderAll(el));
     bindSortButton(el, () => renderAll(el));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderAll(el));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), null, () => renderAll(el));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Входящие (без проекта или системный проект) ---
   function renderInbox(el) {
     const tasks = active().filter(t => (t.projectId === 'prj-inbox' || !t.projectId) && matchesSearch(t, searchQuery) && matchesFilters(t));
+    const board = isBoardMode();
     let html = quickAddHTML() + listToolbarHTML();
-    html += '<div id="task-lists">' + renderListSection('📥 Входящие', tasks) + '</div>';
-    if (!tasks.length) html += emptyState('📥', 'Входящие пусты', 'Здесь появятся задачи без проекта');
+    if (board) {
+      html += boardViewHTML(tasks);
+    } else {
+      html += '<div id="task-lists">' + renderListSection('📥 Входящие', tasks) + '</div>';
+      if (!tasks.length) html += emptyState('📥', 'Входящие пусты', 'Здесь появятся задачи без проекта');
+    }
     el.innerHTML = html;
     bindQuickAdd(el, { projectId: 'prj-inbox' }, null);
     bindFiltersButton(el, () => renderInbox(el));
     bindSortButton(el, () => renderInbox(el));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderInbox(el));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { projectId: 'prj-inbox' }, () => renderInbox(el));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Проект ---
@@ -654,21 +826,28 @@ const Tasks = (() => {
     html += quickAddHTML() + listToolbarHTML();
     const notDone = tasks.filter(t => !t.done);
     const done = tasks.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
-    html += '<div id="task-lists">' + renderListSection(null, notDone) + '</div>';
-    if (done.length) html += '<div class="list-section"><div class="list-section-title">Выполненные <span class="count">' + done.length + '</span></div><div class="task-list done-list">' + done.map(t => taskRow(t, { showProject: false })).join('') + '</div></div>';
-    if (!tasks.length) html += emptyState(proj.emoji, 'В проекте пока пусто', 'Добавь первую задачу выше');
+    const board = isBoardMode();
+    if (board) {
+      html += boardViewHTML(tasks, { showProject: false });
+    } else {
+      html += '<div id="task-lists">' + renderListSection(null, notDone) + '</div>';
+      if (done.length) html += '<div class="list-section"><div class="list-section-title">Выполненные <span class="count">' + done.length + '</span></div><div class="task-list done-list">' + done.map(t => taskRow(t, { showProject: false })).join('') + '</div></div>';
+      if (!tasks.length) html += emptyState(proj.emoji, 'В проекте пока пусто', 'Добавь первую задачу выше');
+    }
     el.innerHTML = html;
     el.querySelector('#proj-edit').onclick = () => openProjectModal(projectId);
     bindQuickAdd(el, { projectId }, null);
     bindFiltersButton(el, () => renderProject(el, projectId));
     bindSortButton(el, () => renderProject(el, projectId));
-    bindTaskListEvents(el.querySelector('#task-lists'));
+    bindViewToggle(el, () => renderProject(el, projectId));
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { projectId }, () => renderProject(el, projectId));
+    else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
   // --- Выполненные ---
   function renderDone(el) {
     const done = active().filter(t => t.done && matchesSearch(t, searchQuery)).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
-    let html = listToolbarHTML();
+    let html = listToolbarHTML(false);
     if (!done.length) html += emptyState('✅', 'Пока ничего не выполнено', 'Выполняй задачи — они появятся здесь');
     else {
       // группируем по дню

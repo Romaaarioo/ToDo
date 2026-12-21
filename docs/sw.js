@@ -1,5 +1,5 @@
-// Service Worker: «Мой План» — сборка mx2lo5l9
-const CACHE = 'myplan-mx2lo5l9';
+// Service Worker: «Мой План» — сборка mxwvttk9
+const CACHE = 'myplan-mxwvttk9';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icon-180.png', './icon-192.png', './icon-512.png',
