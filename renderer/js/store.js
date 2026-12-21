@@ -152,6 +152,21 @@ const Store = (() => {
     return def ? data.projects.find(p => p.id === def.id) : null;
   }
 
+  // Раздел (key: projects/apps/games) или подраздел (id проекта с subsection: true)
+  function resolveSection(param) {
+    if (!data || !param) return null;
+    const def = SECTION_DEFS.find(s => s.key === param);
+    if (def) {
+      const proj = data.projects.find(p => p.id === def.id);
+      return proj ? { project: proj, parent: proj, sectionKey: def.key, isSubsection: false } : null;
+    }
+    const proj = data.projects.find(p => p.id === param && p.subsection && !p.deleted);
+    if (!proj) return null;
+    const parent = data.projects.find(p => p.id === proj.parentId);
+    if (!parent || !parent.section) return null;
+    return { project: proj, parent, sectionKey: parent.sectionKey || '', isSubsection: true };
+  }
+
   function allTags() {
     const set = new Map();
     data.tasks.forEach(t => (t.tags || []).forEach(tag => {
@@ -217,7 +232,7 @@ const Store = (() => {
     get settings() { return data ? data.settings : DEFAULT_SETTINGS; },
     get sections() { return SECTION_DEFS; },
     snapshot, undo, canUndo, lastActionLabel,
-    taskById, goalById, habitById, sphereById, projectById, sectionByKey,
+    taskById, goalById, habitById, sphereById, projectById, sectionByKey, resolveSection,
     allTags, logActivity,
     fresh
   };

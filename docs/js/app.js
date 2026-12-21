@@ -147,7 +147,7 @@ const App = (() => {
     if (!d) return;
     const today = U.today();
     const activeTasks = d.tasks.filter(t => !t.deleted);
-    const customProjects = d.projects.filter(p => !p.deleted && !p.section);
+    const customProjects = d.projects.filter(p => !p.deleted && !p.section && !p.subsection);
 
     const todayCnt = activeTasks.filter(t => !t.done && t.due && t.due <= today).length;
     const tomorrowCnt = activeTasks.filter(t => !t.done && t.due === U.addDays(today, 1)).length;
@@ -177,8 +177,18 @@ const App = (() => {
 
     html += '<div class="nav-title">Разделы</div><div class="nav-section" id="nav-sections">' +
       Store.sections.map(def => {
-        const cnt = activeTasks.filter(t => !t.done && t.projectId === def.id).length;
-        return navItem('section', def.key, def.emoji, def.name, cnt);
+        const subs = d.projects
+          .filter(p => p.subsection && p.parentId === def.id && !p.deleted)
+          .sort((a, b) => (a.order || 0) - (b.order || 0));
+        const subIds = new Set(subs.map(p => p.id));
+        const cnt = activeTasks.filter(t => !t.done && (t.projectId === def.id || subIds.has(t.projectId))).length;
+        const subsHtml = subs.length
+          ? '<div class="nav-subitems">' + subs.map(sub => {
+              const scnt = activeTasks.filter(t => !t.done && t.projectId === sub.id).length;
+              return navItem('section', sub.id, sub.emoji || '📂', sub.name, scnt);
+            }).join('') + '</div>'
+          : '';
+        return navItem('section', def.key, def.emoji, def.name, cnt) + subsHtml;
       }).join('') +
       '</div>';
 
@@ -255,8 +265,8 @@ const App = (() => {
       const p = Store.projectById(currentParam);
       title = p ? p.emoji + ' ' + p.name : 'Проект';
     } else if (currentView === 'section') {
-      const sec = Store.sectionByKey(currentParam);
-      title = sec ? sec.emoji + ' ' + sec.name : 'Раздел';
+      const t = Store.resolveSection(currentParam);
+      title = t ? t.project.emoji + ' ' + t.project.name : 'Раздел';
     } else if (currentView === 'day') {
       title = U.weekdayFull(currentParam) + ', ' + U.fullDate(currentParam);
     } else if (currentView === 'goals') {

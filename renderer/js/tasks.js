@@ -873,16 +873,113 @@ const Tasks = (() => {
     });
   }
 
-  function renderSection(el, key) {
-    const proj = Store.sectionByKey(key);
-    if (!proj) { App.go('today'); return; }
+  function openSubsectionModal(subId, parentId) {
+    const parent = Store.projectById(parentId);
+    if (!parent) return;
+    const isNew = !subId;
+    const sub = isNew
+      ? {
+          id: null, name: '', emoji: parent.sectionKey === 'games' ? '🎮' : parent.sectionKey === 'apps' ? '📱' : '📁',
+          color: parent.color, favorite: false,
+          order: Math.max(0, ...Store.data.projects.filter(p => p.parentId === parentId).map(p => p.order || 0)) + 10,
+          subsection: true, parentId: parent.id, notes: '', createdAt: new Date().toISOString()
+        }
+      : Store.projectById(subId);
+    if (!sub || !sub.subsection) return;
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML =
+      '<div class="project-form">' +
+      '<div class="pf-row"><input class="input" id="sub-name" type="text" placeholder="Название подраздела (например, название игры)" value="' + U.escapeHtml(sub.name) + '" /></div>' +
+      '<div class="pf-row"><div class="pf-label muted">Иконка</div><div id="sub-emoji"></div></div>' +
+      '</div>';
+
+    let emoji = sub.emoji || '📂';
+    wrap.querySelector('#sub-emoji').appendChild(UI.emojiPicker(emoji, em => { emoji = em; }));
+    const input = wrap.querySelector('#sub-name');
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const box = wrap.closest('.modal');
+        const saveBtn = box && box.querySelector('.modal-footer .btn-primary');
+        if (saveBtn) saveBtn.click();
+      }
+    });
+
+    const actions = [];
+    if (!isNew) {
+      actions.push({
+        label: '🗑 Удалить', cls: 'btn-danger',
+        onClick: async (close) => {
+          const ok = await UI.confirmDialog('Удалить подраздел «' + sub.name + '»?',
+            'Задачи подраздела перейдут в «Общее» раздела «' + parent.name + '».', 'Удалить');
+          if (!ok) return;
+          Store.snapshot('удаление подраздела');
+          const now = new Date().toISOString();
+          Store.data.tasks.forEach(t => {
+            if (t.projectId === sub.id) { t.projectId = parent.id; t.updatedAt = now; }
+          });
+          sub.deleted = true;
+          sub.deletedAt = now;
+          sub.updatedAt = now;
+          Store.save();
+          close();
+          UI.toast('Подраздел удалён');
+          App.go('section', parent.sectionKey);
+        }
+      });
+    }
+    actions.push({ label: 'Отмена', cls: 'btn-ghost' });
+    actions.push({
+      label: isNew ? 'Создать' : 'Сохранить', cls: 'btn-primary', primary: true,
+      onClick: (close) => {
+        const name = input.value.trim();
+        if (!name) { UI.toast('Введите название', { type: 'warn' }); input.focus(); return; }
+        Store.snapshot(isNew ? 'создание подраздела' : 'изменение подраздела');
+        sub.name = name;
+        sub.emoji = emoji;
+        sub.updatedAt = new Date().toISOString();
+        if (isNew) {
+          sub.id = U.id();
+          Store.data.projects.push(sub);
+        }
+        Store.save();
+        close();
+        UI.toast(isNew ? 'Подраздел создан' : 'Сохранено');
+        App.go('section', sub.id);
+      }
+    });
+
+    UI.modal({ title: isNew ? 'Новый подраздел' : 'Подраздел', body: wrap, actions });
+  }
+
+  function renderSection(el, param) {
+    const target = Store.resolveSection(param);
+    if (!target) { App.go('today'); return; }
+    const proj = target.project;
+    const parent = target.parent;
     const projectId = proj.id;
     const tasks = active().filter(t => t.projectId === projectId && matchesSearch(t, searchQuery) && matchesFilters(t));
     const notDone = tasks.filter(t => !t.done);
     const done = tasks.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
     const board = isBoardMode();
     const notes = proj.notes || '';
-    const rerender = () => renderSection(el, key);
+    const rerender = () => renderSection(el, param);
+
+    const subs = Store.data.projects
+      .filter(p => p.subsection && p.parentId === parent.id && !p.deleted)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+    const tabbar = '<div class="section-tabbar">' +
+      '<div class="section-tabs">' +
+      '<button class="section-tab' + (!target.isSubsection ? ' active' : '') + '" data-sub-target="' + parent.sectionKey + '">' +
+      parent.emoji + ' Общее</button>' +
+      subs.map(s => '<button class="section-tab' + (s.id === proj.id ? ' active' : '') + '" data-sub-target="' + s.id + '">' +
+        (s.emoji || '📂') + ' ' + U.escapeHtml(s.name) + '</button>').join('') +
+      '<button class="section-tab section-tab-add" id="subsection-add">＋ Подраздел</button>' +
+      '</div>' +
+      (target.isSubsection ? '<button class="btn btn-ghost btn-sm" id="subsection-edit">✏️ Изменить</button>' : '') +
+      '</div>';
 
     let tasksHtml = quickAddHTML('Добавить задачу в «' + proj.name + '»…');
     tasksHtml += listToolbarHTML();
@@ -892,10 +989,10 @@ const Tasks = (() => {
       tasksHtml += '<div id="task-lists">' +
         (notDone.length ? renderListSection(null, notDone, { showProject: false }) : '') + '</div>';
       if (done.length) tasksHtml += '<div class="list-section"><div class="list-section-title">Выполненные <span class="count">' + done.length + '</span></div><div class="task-list done-list">' + done.map(t => taskRow(t, { showProject: false })).join('') + '</div></div>';
-      if (!tasks.length) tasksHtml += emptyState(proj.emoji, 'В разделе пока пусто', 'Добавьте первую задачу выше');
+      if (!tasks.length) tasksHtml += emptyState(proj.emoji, target.isSubsection ? 'В подразделе пока пусто' : 'В разделе пока пусто', 'Добавьте первую задачу выше');
     }
 
-    el.innerHTML = '<div class="section-page">' +
+    el.innerHTML = tabbar + '<div class="section-page">' +
       '<div class="section-notes">' +
       '<div class="section-pane-title">📝 Заметки и мысли</div>' +
       '<textarea class="section-notes-input" id="section-notes" placeholder="Пишите здесь мысли, заметки, идеи…">' + U.escapeHtml(notes) + '</textarea>' +
@@ -906,6 +1003,13 @@ const Tasks = (() => {
       tasksHtml +
       '</div>' +
       '</div>';
+
+    el.querySelectorAll('.section-tab[data-sub-target]').forEach(btn => {
+      btn.addEventListener('click', () => App.go('section', btn.dataset.subTarget));
+    });
+    el.querySelector('#subsection-add').addEventListener('click', () => openSubsectionModal(null, parent.id));
+    const editBtn = el.querySelector('#subsection-edit');
+    if (editBtn) editBtn.addEventListener('click', () => openSubsectionModal(proj.id, parent.id));
 
     bindSectionNotes(el, projectId);
     bindQuickAdd(el, { projectId }, null);
@@ -1064,9 +1168,11 @@ const Tasks = (() => {
   }
 
   function taskFormHTML(task) {
-    const projOptions = Store.data.projects.filter(p => !p.deleted).map(p =>
-      '<option value="' + p.id + '"' + (p.id === task.projectId ? ' selected' : '') + '>' + U.escapeHtml(p.emoji + ' ' + p.name) + '</option>'
-    ).join('');
+    const projOptions = Store.data.projects.filter(p => !p.deleted).map(p => {
+      const parent = p.subsection ? Store.projectById(p.parentId) : null;
+      const label = parent ? parent.emoji + ' ' + parent.name + ' / ' + p.emoji + ' ' + p.name : p.emoji + ' ' + p.name;
+      return '<option value="' + p.id + '"' + (p.id === task.projectId ? ' selected' : '') + '>' + U.escapeHtml(label) + '</option>';
+    }).join('');
     const today = U.today();
     const rt = task.repeat ? task.repeat.type : 'none';
     const weekdays = (task.repeat && task.repeat.days) || [1, 2, 3, 4, 5];
