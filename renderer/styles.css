@@ -279,6 +279,49 @@ select.input { cursor: pointer; appearance: none; -webkit-appearance: none;
 .chip:hover { background: color-mix(in srgb, var(--text-1) 10%, transparent); }
 .chip-p { color: var(--p1); }
 
+/* ============================== разделы: заметки + задачи ============================== */
+.section-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.section-notes, .section-tasks { min-width: 0; }
+.section-notes {
+  position: sticky; top: 0;
+  display: flex; flex-direction: column;
+  height: calc(100vh - 170px);
+  min-height: 340px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.section-notes:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 16%, transparent), var(--shadow);
+}
+.section-pane-title {
+  font-size: 11.5px; font-weight: 700; letter-spacing: .3px;
+  color: var(--text-3); text-transform: uppercase;
+  margin-bottom: 10px; display: flex; align-items: center; gap: 6px;
+}
+.section-notes-input {
+  flex: 1; width: 100%; min-height: 0;
+  border: none; outline: none; background: transparent;
+  resize: none; font-size: 14.5px; line-height: 1.6;
+  color: var(--text-1);
+}
+.section-notes-input::placeholder { color: var(--text-3); }
+.section-notes-status {
+  font-size: 11.5px; color: var(--text-3);
+  text-align: right; margin-top: 8px; min-height: 15px;
+}
+.section-tasks .quick-add { margin-bottom: 14px; }
+.section-tasks .task-board { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
 /* ============================== заголовок «сегодня» ============================== */
 .today-header { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
 .today-header-title { font-weight: 700; font-size: 17px; letter-spacing: -.3px; }
@@ -947,6 +990,16 @@ kbd {
     overflow-x: auto;
     margin: 0 -14px;
     padding: 0 14px 8px;
+  }
+  .section-page { grid-template-columns: 1fr; gap: 14px; }
+  .section-notes { position: static; height: 240px; min-height: 200px; }
+  .section-tasks .task-board {
+    grid-template-columns: 1fr;
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    overflow-x: visible;
+    margin: 0;
+    padding: 0;
   }
 }
 @media (max-width: 520px) {

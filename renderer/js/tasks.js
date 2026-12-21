@@ -844,6 +844,78 @@ const Tasks = (() => {
     else bindTaskListEvents(el.querySelector('#task-lists'));
   }
 
+  // --- Раздел: «Проекты» / «Приложения» / «Игры» (заметки + задачи) ---
+  function bindSectionNotes(container, projectId) {
+    const textarea = container.querySelector('#section-notes');
+    const status = container.querySelector('#section-notes-status');
+    if (!textarea) return;
+    const proj = Store.projectById(projectId);
+    if (!proj) return;
+    let timer = null;
+    textarea.addEventListener('input', () => {
+      proj.notes = textarea.value;
+      proj.updatedAt = new Date().toISOString();
+      if (status) status.textContent = 'Сохраняется…';
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        Store.save();
+        if (status) status.textContent = 'Сохранено ✓';
+      }, 400);
+    });
+    textarea.addEventListener('blur', () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+        Store.save();
+        if (status) status.textContent = 'Сохранено ✓';
+      }
+    });
+  }
+
+  function renderSection(el, key) {
+    const proj = Store.sectionByKey(key);
+    if (!proj) { App.go('today'); return; }
+    const projectId = proj.id;
+    const tasks = active().filter(t => t.projectId === projectId && matchesSearch(t, searchQuery) && matchesFilters(t));
+    const notDone = tasks.filter(t => !t.done);
+    const done = tasks.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
+    const board = isBoardMode();
+    const notes = proj.notes || '';
+    const rerender = () => renderSection(el, key);
+
+    let tasksHtml = quickAddHTML('Добавить задачу в «' + proj.name + '»…');
+    tasksHtml += listToolbarHTML();
+    if (board) {
+      tasksHtml += boardViewHTML(tasks, { showProject: false });
+    } else {
+      tasksHtml += '<div id="task-lists">' +
+        (notDone.length ? renderListSection(null, notDone, { showProject: false }) : '') + '</div>';
+      if (done.length) tasksHtml += '<div class="list-section"><div class="list-section-title">Выполненные <span class="count">' + done.length + '</span></div><div class="task-list done-list">' + done.map(t => taskRow(t, { showProject: false })).join('') + '</div></div>';
+      if (!tasks.length) tasksHtml += emptyState(proj.emoji, 'В разделе пока пусто', 'Добавьте первую задачу выше');
+    }
+
+    el.innerHTML = '<div class="section-page">' +
+      '<div class="section-notes">' +
+      '<div class="section-pane-title">📝 Заметки и мысли</div>' +
+      '<textarea class="section-notes-input" id="section-notes" placeholder="Пишите здесь мысли, заметки, идеи…">' + U.escapeHtml(notes) + '</textarea>' +
+      '<div class="section-notes-status" id="section-notes-status">' + (notes ? 'Сохранено ✓' : 'Автосохранение') + '</div>' +
+      '</div>' +
+      '<div class="section-tasks">' +
+      '<div class="section-pane-title">✅ Задачи</div>' +
+      tasksHtml +
+      '</div>' +
+      '</div>';
+
+    bindSectionNotes(el, projectId);
+    bindQuickAdd(el, { projectId }, null);
+    bindFiltersButton(el, rerender);
+    bindSortButton(el, rerender);
+    bindViewToggle(el, rerender);
+    if (board) bindBoardEvents(el.querySelector('.task-board'), { projectId }, rerender);
+    else bindTaskListEvents(el.querySelector('#task-lists'));
+  }
+
   // --- Выполненные ---
   function renderDone(el) {
     const done = active().filter(t => t.done && matchesSearch(t, searchQuery)).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
@@ -1250,6 +1322,7 @@ const Tasks = (() => {
         case 'all': renderAll(el); break;
         case 'inbox': renderInbox(el); break;
         case 'project': renderProject(el, param); break;
+        case 'section': renderSection(el, param); break;
         case 'done': renderDone(el); break;
         case 'trash': renderTrash(el); break;
       }

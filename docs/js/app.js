@@ -147,6 +147,7 @@ const App = (() => {
     if (!d) return;
     const today = U.today();
     const activeTasks = d.tasks.filter(t => !t.deleted);
+    const customProjects = d.projects.filter(p => !p.deleted && !p.section);
 
     const todayCnt = activeTasks.filter(t => !t.done && t.due && t.due <= today).length;
     const tomorrowCnt = activeTasks.filter(t => !t.done && t.due === U.addDays(today, 1)).length;
@@ -158,8 +159,8 @@ const App = (() => {
     const goalsCnt = d.goals.filter(g => g.year === yearNow && g.status === 'active' && !g.deleted).length;
     const habitsCnt = d.habits.filter(h => !h.archived && !h.deleted).length;
 
-    const favorites = d.projects.filter(p => p.favorite && !p.system && !p.deleted);
-    const others = d.projects.filter(p => !p.favorite && !p.deleted);
+    const favorites = customProjects.filter(p => p.favorite && !p.system);
+    const others = customProjects.filter(p => !p.favorite);
 
     let html = '';
     html += '<div class="nav-section">' + navItem('dashboard', undefined, ICONS.home, 'Обзор') + '</div>';
@@ -174,11 +175,18 @@ const App = (() => {
       navItem('inbox', undefined, ICONS.inbox, 'Входящие') +
       '</div>';
 
+    html += '<div class="nav-title">Разделы</div><div class="nav-section" id="nav-sections">' +
+      Store.sections.map(def => {
+        const cnt = activeTasks.filter(t => !t.done && t.projectId === def.id).length;
+        return navItem('section', def.key, def.emoji, def.name, cnt);
+      }).join('') +
+      '</div>';
+
     if (favorites.length) {
       html += '<div class="nav-title">⭐ Избранное</div><div class="nav-section">' +
         favorites.map(p => navItem('project', p.id, p.emoji, p.name)).join('') + '</div>';
     }
-    html += '<div class="nav-title">Проекты</div><div class="nav-section" id="nav-projects">' +
+    html += '<div class="nav-title">Мои проекты</div><div class="nav-section" id="nav-projects">' +
       others.map(p => navItem('project', p.id, p.emoji, p.name)).join('') +
       '<button class="nav-item nav-add" id="nav-project-add"><span class="nav-icon">＋</span><span class="nav-label">Новый проект</span></button>' +
       '</div>';
@@ -227,7 +235,7 @@ const App = (() => {
     dashboard: 'Обзор', today: 'Сегодня', tomorrow: 'Завтра', week: 'Неделя',
     month: 'Месяц', year: 'Год', all: 'Все задачи', inbox: 'Входящие',
     project: 'Проект', done: 'Выполненные', trash: 'Корзина',
-    goals: 'Цели', habits: 'Привычки', stats: 'Статистика', settings: 'Настройки', day: 'День'
+    goals: 'Цели', habits: 'Привычки', stats: 'Статистика', settings: 'Настройки', day: 'День', section: 'Раздел'
   };
 
   function go(view, param) {
@@ -246,6 +254,9 @@ const App = (() => {
     if (currentView === 'project') {
       const p = Store.projectById(currentParam);
       title = p ? p.emoji + ' ' + p.name : 'Проект';
+    } else if (currentView === 'section') {
+      const sec = Store.sectionByKey(currentParam);
+      title = sec ? sec.emoji + ' ' + sec.name : 'Раздел';
     } else if (currentView === 'day') {
       title = U.weekdayFull(currentParam) + ', ' + U.fullDate(currentParam);
     } else if (currentView === 'goals') {
@@ -300,7 +311,7 @@ const App = (() => {
     });
 
     document.getElementById('quick-add-btn').addEventListener('click', () => {
-      if (['today', 'tomorrow', 'week', 'all', 'inbox', 'project', 'day'].includes(currentView)) {
+      if (['today', 'tomorrow', 'week', 'all', 'inbox', 'project', 'day', 'section'].includes(currentView)) {
         const qa = document.querySelector('.qa-input');
         if (qa) { qa.focus(); return; }
       }

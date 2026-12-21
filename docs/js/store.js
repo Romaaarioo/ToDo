@@ -36,16 +36,29 @@ const Store = (() => {
     ];
   }
 
+  // Три отдельных раздела: «Проекты», «Приложения», «Игры».
+  // Внутри каждого — заметки (слева) и задачи (справа).
+  const SECTION_DEFS = [
+    { key: 'projects', id: 'prj-projects', name: 'Проекты', emoji: '📁', color: '#8d949f', order: 10 },
+    { key: 'apps', id: 'prj-apps', name: 'Приложения', emoji: '📱', color: '#0a84ff', order: 20 },
+    { key: 'games', id: 'prj-games', name: 'Игры', emoji: '🎮', color: '#5e5ce6', order: 30 }
+  ];
+
   function defaultProject() {
     return { id: 'prj-inbox', name: 'Входящие', emoji: '📥', color: '#8d949f', favorite: true, order: 0, system: true };
   }
 
-  function defaultExtraProjects() {
+  function makeSectionProject(def) {
     const now = new Date().toISOString();
-    return [
-      { id: 'prj-games', name: 'Игры', emoji: '🎮', color: '#5e5ce6', favorite: false, order: 10, createdAt: now },
-      { id: 'prj-apps', name: 'Приложения', emoji: '📱', color: '#0a84ff', favorite: false, order: 20, createdAt: now }
-    ];
+    return {
+      id: def.id, name: def.name, emoji: def.emoji, color: def.color,
+      favorite: false, order: def.order, section: true, sectionKey: def.key,
+      notes: '', createdAt: now, updatedAt: now
+    };
+  }
+
+  function defaultSectionProjects() {
+    return SECTION_DEFS.map(makeSectionProject);
   }
 
   function fresh() {
@@ -53,7 +66,7 @@ const Store = (() => {
       version: 1,
       createdAt: new Date().toISOString(),
       settings: { ...DEFAULT_SETTINGS },
-      projects: [defaultProject(), ...defaultExtraProjects()],
+      projects: [defaultProject(), ...defaultSectionProjects()],
       tasks: [],
       goals: [],
       spheres: defaultSpheres(),
@@ -134,6 +147,10 @@ const Store = (() => {
   function habitById(id) { return data.habits.find(h => h.id === id); }
   function sphereById(id) { return data.spheres.find(s => s.id === id); }
   function projectById(id) { return data.projects.find(p => p.id === id); }
+  function sectionByKey(key) {
+    const def = SECTION_DEFS.find(s => s.key === key);
+    return def ? data.projects.find(p => p.id === def.id) : null;
+  }
 
   function allTags() {
     const set = new Map();
@@ -165,15 +182,24 @@ const Store = (() => {
     data.settings = { ...DEFAULT_SETTINGS, ...(loaded.settings || {}) };
     if (!data.projects.length) data.projects = [defaultProject()];
     if (!data.projects.some(p => p.system)) data.projects.unshift(defaultProject());
-    // добавляем разделы «Игры» и «Приложения» в существующие данные (удалённые не возвращаем)
-    let maxOrder = Math.max(0, ...data.projects.map(p => p.order || 0));
-    defaultExtraProjects().forEach(extra => {
-      const exists = data.projects.some(p =>
-        p.id === extra.id || ((p.name || '').trim().toLowerCase() === extra.name.toLowerCase()));
-      if (!exists) {
-        maxOrder += 10;
-        data.projects.push({ ...extra, order: maxOrder, createdAt: new Date().toISOString() });
+    // гарантируем три раздела («Проекты», «Приложения», «Игры») и переносим их из старых проектов
+    SECTION_DEFS.forEach(def => {
+      let p = data.projects.find(x => x.id === def.id);
+      if (!p) {
+        p = makeSectionProject(def);
+        data.projects.push(p);
+        return;
       }
+      let changed = false;
+      if (!p.section) { p.section = true; changed = true; }
+      if (p.sectionKey !== def.key) { p.sectionKey = def.key; changed = true; }
+      if (p.name !== def.name) { p.name = def.name; changed = true; }
+      if (p.emoji !== def.emoji) { p.emoji = def.emoji; changed = true; }
+      if (p.color !== def.color) { p.color = def.color; changed = true; }
+      if (p.favorite) { p.favorite = false; changed = true; }
+      if (p.deleted) { p.deleted = false; delete p.deletedAt; changed = true; }
+      if (typeof p.notes !== 'string') { p.notes = ''; changed = true; }
+      if (changed) p.updatedAt = new Date().toISOString();
     });
     if (!data.spheres.length) data.spheres = defaultSpheres();
     if (!data.tasks) data.tasks = [];
@@ -189,8 +215,9 @@ const Store = (() => {
     init, save, emit, subscribe, onSaved,
     get data() { return data; },
     get settings() { return data ? data.settings : DEFAULT_SETTINGS; },
+    get sections() { return SECTION_DEFS; },
     snapshot, undo, canUndo, lastActionLabel,
-    taskById, goalById, habitById, sphereById, projectById,
+    taskById, goalById, habitById, sphereById, projectById, sectionByKey,
     allTags, logActivity,
     fresh
   };
